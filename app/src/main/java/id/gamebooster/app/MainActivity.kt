@@ -91,6 +91,17 @@ private fun Screen(vm: MainViewModel) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
+        if (vm.hasBackup) {
+            CardBox {
+                Text(
+                    "Booster masih aktif",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
+                Text("Setelan sistem masih diubah. Tekan 'Pulihkan setelan' setelah selesai main.")
+            }
+        }
+
         ShizukuCard(vm)
         StatusCard(vm)
         GameCard(vm)
@@ -109,6 +120,22 @@ private fun Screen(vm: MainViewModel) {
             enabled = vm.shizuku == ShizukuState.READY && vm.hasBackup && !vm.busy,
             modifier = Modifier.fillMaxWidth()
         ) { Text("Pulihkan setelan") }
+
+        if (vm.hasBackup && vm.backupInfo.isNotEmpty()) {
+            CardBox {
+                Text("Nilai asli yang tersimpan", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Jika Shizuku mati dan tombol Pulihkan tidak bisa dipakai, nilai ini bisa dikembalikan manual lewat ADB (null berarti dihapus).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    vm.backupInfo.joinToString("\n"),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp
+                )
+            }
+        }
 
         NetCard(vm)
 
@@ -150,6 +177,12 @@ private fun ShizukuCard(vm: MainViewModel) {
             }
             ShizukuState.NEED_PERMISSION -> {
                 Text("Shizuku aktif. Beri izin agar aplikasi ini boleh memakainya.")
+                if (vm.permDenied) {
+                    Text(
+                        "Izin ditolak. Buka Shizuku, masuk ke daftar aplikasi yang diizinkan, lalu aktifkan Game Booster.",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 Button(onClick = { vm.requestPermission() }) { Text("Beri izin") }
             }
             ShizukuState.READY -> Text("Siap. Shizuku aktif dan izin sudah diberikan.")
@@ -189,13 +222,18 @@ private fun GameCard(vm: MainViewModel) {
                     DropdownMenuItem(
                         text = { Text(g.label) },
                         onClick = {
-                            vm.selected = g
+                            vm.select(g)
                             open = false
                         }
                     )
                 }
             }
         }
+        Text(
+            "Di dalam game, setel grafis ke Smooth dan FPS ke yang tertinggi.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         vm.selected?.let {
             Text(
                 it.pkg,

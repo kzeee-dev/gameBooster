@@ -22,13 +22,44 @@ class Booster(private val prefs: SharedPreferences) {
 
     fun hasBackup(): Boolean = prefs.all.keys.any { it.startsWith("bk:") }
 
+    /** Daftar nilai asli yang tersimpan, untuk ditampilkan agar bisa dipulihkan manual. */
+    fun backupSummary(): List<String> =
+        prefs.all.entries
+            .filter { it.key.startsWith("bk:") }
+            .map { e ->
+                val p = e.key.split(":", limit = 3)
+                "${p.getOrElse(1) { "?" }} ${p.getOrElse(2) { "?" }} = ${e.value}"
+            }
+            .sorted()
+
+    private fun first(s: String): String = s.lineSequence().firstOrNull().orEmpty()
+
     private fun step(desc: String, cmd: String, log: (String) -> Unit): Boolean {
         val r = Shell.run(cmd)
-        log(
-            if (r.ok) "[OK] $desc"
-            else "[GAGAL] $desc: ${r.out.lineSequence().firstOrNull().orEmpty()}"
-        )
+        log(if (r.ok) "[OK] $desc" else "[GAGAL] $desc: ${first(r.out)}")
         return r.ok
+    }
+
+    private fun same(a: String, b: String): Boolean {
+        if (a == b) return true
+        val x = a.toDoubleOrNull()
+        val y = b.toDoubleOrNull()
+        return x != null && y != null && x == y
+    }
+
+    /** Tulis setelan lalu baca ulang, supaya kita tahu apakah sistem benar-benar menerimanya. */
+    private fun putAndVerify(ns: String, key: String, value: String, log: (String) -> Unit) {
+        val r = Shell.run("settings put $ns $key $value")
+        if (!r.ok) {
+            log("[GAGAL] $ns $key=$value: ${first(r.out)}")
+            return
+        }
+        val now = Shell.run("settings get $ns $key").out.trim()
+        if (same(now, value)) {
+            log("[OK] $ns $key=$value")
+        } else {
+            log("[TIDAK BERPENGARUH] $ns $key (nilai sekarang: $now)")
+        }
     }
 
     fun boost(pkg: String, o: Options, log: (String) -> Unit) {
@@ -38,12 +69,12 @@ class Booster(private val prefs: SharedPreferences) {
             if (!prefs.contains(bk)) {
                 val r = Shell.run("settings get $ns $key")
                 if (!r.ok) {
-                    log("[GAGAL] baca $ns $key: ${r.out.lineSequence().firstOrNull().orEmpty()}")
+                    log("[GAGAL] baca $ns $key: ${first(r.out)}")
                     continue
                 }
                 prefs.edit().putString(bk, r.out.ifEmpty { "null" }).apply()
             }
-            step("$ns $key=$value", "settings put $ns $key $value", log)
+            putAndVerify(ns, key, value, log)
         }
 
         val pkgs = prefs.getStringSet("pkgs", emptySet()).orEmpty().toMutableSet().apply { add(pkg) }
@@ -52,7 +83,12 @@ class Booster(private val prefs: SharedPreferences) {
         step("Game Mode Performance ($pkg)", "cmd game mode performance $pkg", log)
         step("Bebaskan $pkg dari Doze", "dumpsys deviceidle whitelist +$pkg", log)
         if (o.killCache) step("Bersihkan proses cache", "am kill-all", log)
-        log("Selesai. Setelah main, tekan 'Pulihkan setelan'.")
+    }
+
+    /** Membuka game lewat shell, sehingga tidak diblokir Android walau aplikasi ini sudah di latar belakang. */
+    fun launch(pkg: String): Boolean {
+        val r = Shell.run("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
+        return r.code == 0 && r.out.contains("injected", ignoreCase = true)
     }
 
     fun restore(log: (String) -> Unit) {
@@ -75,6 +111,5 @@ class Booster(private val prefs: SharedPreferences) {
             step("Doze normal ($pkg)", "dumpsys deviceidle whitelist -$pkg", log)
         }
         prefs.edit().remove("pkgs").apply()
-        log("Pemulihan selesai.")
     }
 }

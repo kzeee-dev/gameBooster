@@ -19,7 +19,7 @@ data class NetResult(
 }
 
 /** Mengukur waktu jabat tangan TCP (mendekati ping) ke host:port. */
-suspend fun tcpPing(host: String = "1.1.1.1", port: Int = 443, count: Int = 10): NetResult =
+suspend fun tcpPing(host: String, port: Int = 443, count: Int = 10): NetResult =
     withContext(Dispatchers.IO) {
         val times = mutableListOf<Double>()
         repeat(count) {
@@ -41,3 +41,16 @@ suspend fun tcpPing(host: String = "1.1.1.1", port: Int = 443, count: Int = 10):
             jitter = jitter
         )
     }
+
+private val TARGETS = listOf("1.1.1.1", "8.8.8.8", "9.9.9.9")
+
+/** Coba beberapa server. Jika yang pertama tidak membalas sama sekali, coba yang lain. */
+suspend fun pingWithFallback(): Pair<String, NetResult> {
+    val first = tcpPing(TARGETS[0], 443, 10)
+    if (first.received > 0) return TARGETS[0] to first
+    for (h in TARGETS.drop(1)) {
+        val r = tcpPing(h, 443, 3)
+        if (r.received > 0) return h to tcpPing(h, 443, 10)
+    }
+    return TARGETS[0] to first
+}

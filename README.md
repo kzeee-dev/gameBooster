@@ -42,3 +42,29 @@ Alternatif: buka folder ini di Android Studio di komputer, lalu Build > Build AP
 2. Pilih game (Free Fire dan Free Fire MAX otomatis di urutan teratas).
 3. Tekan "BOOST & MAIN".
 4. Setelah selesai main, buka lagi aplikasi dan tekan "Pulihkan setelan".
+
+## Versi 1.1
+Game yang didukung (otomatis di urutan teratas): Free Fire, Free Fire MAX,
+Mobile Legends, PUBG Mobile, PUBG Mobile Flash, PUBG Mobile Lite.
+Game lain tetap bisa dipilih dari daftar.
+
+Catatan PUBG Mobile Flash: sumber yang saya temukan menyebut dua nama paket
+(com.tencent.igfit dan com.tencent.pubgmobilelight), jadi keduanya didaftarkan.
+Aplikasi juga menaikkan game yang namanya mengandung "pubg". Kalau Flash-mu tidak
+muncul di urutan atas, cari namanya di daftar game, atau cek paketnya lewat Termux:
+    bash gamebooster.sh list pubg
+
+Perbaikan dan ketangguhan:
+- Perintah shell punya batas waktu, jadi aplikasi tidak menggantung bila Shizuku mati.
+- Tombol tidak lagi bisa macet "Memproses..." bila terjadi error.
+- Tiap setelan dibaca ulang setelah ditulis; hasil yang tidak diterima sistem
+  ditandai [TIDAK BERPENGARUH], bukan dilaporkan sukses.
+- Game dibuka lewat shell, jadi tidak diblokir Android walau aplikasi sudah di belakang.
+- Pilihan game dan opsi diingat antar sesi.
+- Banner "Booster masih aktif" dan daftar nilai asli untuk pemulihan manual.
+- Petunjuk bila izin Shizuku ditolak; tes jaringan mencoba beberapa server.
+- Ikon aplikasi, dan kunci tanda tangan tetap (app/debug.keystore).
+
+PENTING saat memperbarui dari versi 1.0: karena kunci tanda tangan berubah, versi 1.0
+harus dihapus dulu. Tekan "Pulihkan setelan" SEBELUM menghapus, lalu beri izin Shizuku
+lagi di versi baru. Mulai versi 1.1, pembaruan berikutnya bisa dipasang menimpa.

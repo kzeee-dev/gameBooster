@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.provider.Settings
+import androidx.core.content.ContextCompat
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import androidx.compose.runtime.getValue
@@ -53,6 +55,20 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
     var testing by mutableStateOf(false)
     var netText by mutableStateOf<String?>(null)
 
+    // Daftar game
+    var query by mutableStateOf("")
+    var installedKnown by mutableStateOf<List<Game>>(emptyList())
+    var missingKnown by mutableStateOf<List<String>>(emptyList())
+    var customPkg by mutableStateOf("")
+    var customError by mutableStateOf<String?>(null)
+
+    // Crosshair
+    var cross by mutableStateOf(CrosshairConfig.load(app))
+    var crossOn by mutableStateOf(CrosshairService.running)
+    var overlayOk by mutableStateOf(false)
+    var crossAuto by mutableStateOf(ui.getBoolean("cross_auto", false))
+    var crossMsg by mutableStateOf<String?>(null)
+
     private val onBinder = Shizuku.OnBinderReceivedListener { refreshShizuku() }
     private val onDead = Shizuku.OnBinderDeadListener { refreshShizuku() }
     private val onPerm = Shizuku.OnRequestPermissionResultListener { _, grant ->
@@ -70,6 +86,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         refreshShizuku()
         refreshInfo()
+        refreshOverlay()
         loadGames()
     }
 
@@ -89,7 +106,66 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
             .putBoolean("touch", touch)
             .putBoolean("dnd", dnd)
             .putBoolean("kill", killCache)
+            .putBoolean("cross_auto", crossAuto)
             .apply()
+    }
+
+    fun toggleCrossAuto(v: Boolean) {
+        crossAuto = v
+        savePrefs()
+    }
+
+    fun refreshOverlay() {
+        overlayOk = Settings.canDrawOverlays(app)
+        crossOn = CrosshairService.running
+    }
+
+    fun setCross(c: CrosshairConfig, apply: Boolean = true) {
+        cross = c
+        c.save(app)
+        if (apply) commitCross()
+    }
+
+    /** Terapkan perubahan ke overlay yang sedang tampil. */
+    fun commitCross() {
+        if (crossOn) startCrosshair()
+    }
+
+    fun startCrosshair() {
+        refreshOverlay()
+        if (!overlayOk) {
+            crossMsg = "Izin tampil di atas aplikasi lain belum diberikan."
+            return
+        }
+        try {
+            cross.save(app)
+            ContextCompat.startForegroundService(app, Intent(app, CrosshairService::class.java))
+            crossOn = true
+            crossMsg = null
+        } catch (t: Throwable) {
+            crossMsg = "Gagal menyalakan crosshair: ${t.message ?: t.javaClass.simpleName}"
+        }
+    }
+
+    fun stopCrosshair() {
+        try {
+            app.stopService(Intent(app, CrosshairService::class.java))
+        } catch (_: Throwable) {
+        }
+        crossOn = false
+    }
+
+    fun grantOverlayViaShizuku() {
+        if (shizuku != ShizukuState.READY) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val r = Shell.run("appops set ${app.packageName} SYSTEM_ALERT_WINDOW allow")
+            refreshOverlay()
+            crossMsg = if (overlayOk) {
+                "Izin overlay diberikan. Tekan 'Nyalakan crosshair'."
+            } else {
+                "Gagal memberi izin: ${r.out.lineSequence().firstOrNull().orEmpty()}"
+            }
+        }
     }
 
     fun select(g: Game) {
@@ -181,6 +257,11 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
                     .distinctBy { it.pkg }
                     .sortedWith(compareBy<Game>({ Games.priority(it) }, { it.label.lowercase() }))
                 games = list
+                installedKnown = list.filter { Games.priority(it) <= Games.KNOWN.size }
+                missingKnown = Games.KNOWN.map { it.second }.distinct().filter { lbl ->
+                    val pk = Games.KNOWN.filter { it.second == lbl }.map { it.first }
+                    list.none { it.pkg in pk || it.label.equals(lbl, ignoreCase = true) }
+                }
                 if (selected == null) {
                     selected = list.firstOrNull { it.pkg == savedPkg } ?: list.firstOrNull()
                 }
@@ -190,12 +271,38 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    @Suppress("DEPRECATION")
+    fun useCustomPackage() {
+        val p = customPkg.trim()
+        // Hanya huruf, angka, titik, garis bawah: nama paket ini dipakai di perintah shell.
+        if (!Regex("[A-Za-z0-9_.]+").matches(p)) {
+            customError = "Nama paket tidak valid"
+            return
+        }
+        val pm = app.packageManager
+        if (pm.getLaunchIntentForPackage(p) == null) {
+            customError = "Paket tidak ditemukan atau tidak bisa dibuka"
+            return
+        }
+        val label = try {
+            pm.getApplicationInfo(p, 0).loadLabel(pm).toString()
+        } catch (_: Throwable) {
+            p
+        }
+        customError = null
+        select(Game(label, p))
+    }
+
     fun boost() {
         val g = selected ?: return
         if (busy || shizuku != ShizukuState.READY) return
         busy = true
         savePrefs()
         logs = listOf("Menyiapkan booster untuk ${g.label}...")
+        if (crossAuto) {
+            startCrosshair()
+            logs = logs + (if (crossOn) "[OK] Crosshair dinyalakan" else "[GAGAL] Crosshair: ${crossMsg ?: "tidak diketahui"}")
+        }
         val opts = Booster.Options(lock120, touch, dnd, killCache)
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -227,6 +334,7 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         if (busy || shizuku != ShizukuState.READY) return
         busy = true
         logs = listOf("Memulihkan setelan...")
+        if (crossOn) stopCrosshair()
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 booster.restore { line -> logs = logs + line }

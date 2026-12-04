@@ -1,6 +1,21 @@
 package id.gamebooster.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Slider
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.viewinterop.AndroidView
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -25,6 +40,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -60,6 +76,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         vm.refreshShizuku()
         vm.refreshInfo()
+        vm.refreshOverlay()
     }
 }
 
@@ -106,6 +123,7 @@ private fun Screen(vm: MainViewModel) {
         StatusCard(vm)
         GameCard(vm)
         OptionsCard(vm)
+        CrosshairCard(vm)
 
         Button(
             onClick = { vm.boost() },
@@ -212,23 +230,81 @@ private fun StatusCard(vm: MainViewModel) {
 private fun GameCard(vm: MainViewModel) {
     CardBox {
         Text("Game", style = MaterialTheme.typography.titleMedium)
-        var open by remember { mutableStateOf(false) }
-        Box {
-            OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(vm.selected?.label ?: "Pilih game")
-            }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                vm.games.forEach { g ->
-                    DropdownMenuItem(
-                        text = { Text(g.label) },
-                        onClick = {
-                            vm.select(g)
-                            open = false
-                        }
-                    )
+
+        if (vm.installedKnown.isNotEmpty()) {
+            Text(
+                "Game terdeteksi di HP ini",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            vm.installedKnown.forEach { g ->
+                if (vm.selected?.pkg == g.pkg) {
+                    Button(onClick = { vm.select(g) }, modifier = Modifier.fillMaxWidth()) { Text(g.label) }
+                } else {
+                    OutlinedButton(onClick = { vm.select(g) }, modifier = Modifier.fillMaxWidth()) { Text(g.label) }
                 }
             }
         }
+        if (vm.missingKnown.isNotEmpty()) {
+            Text(
+                "Belum terpasang di HP ini: " + vm.missingKnown.joinToString(", "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Text(
+            "Game lain",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OutlinedTextField(
+            value = vm.query,
+            onValueChange = { vm.query = it },
+            label = { Text("Cari aplikasi") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        var open by remember { mutableStateOf(false) }
+        Box {
+            OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(vm.selected?.label ?: "Pilih dari daftar")
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                val q = vm.query.trim()
+                vm.games
+                    .filter { q.isEmpty() || it.label.contains(q, ignoreCase = true) || it.pkg.contains(q, ignoreCase = true) }
+                    .take(60)
+                    .forEach { g ->
+                        DropdownMenuItem(
+                            text = { Text(g.label) },
+                            onClick = {
+                                vm.select(g)
+                                open = false
+                            }
+                        )
+                    }
+            }
+        }
+
+        Text(
+            "Atau ketik nama paket",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OutlinedTextField(
+            value = vm.customPkg,
+            onValueChange = {
+                vm.customPkg = it
+                vm.customError = null
+            },
+            label = { Text("Contoh: com.mobile.legends") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedButton(onClick = { vm.useCustomPackage() }) { Text("Pakai paket ini") }
+        vm.customError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+
         Text(
             "Di dalam game, setel grafis ke Smooth dan FPS ke yang tertinggi.",
             style = MaterialTheme.typography.bodySmall,
@@ -236,7 +312,7 @@ private fun GameCard(vm: MainViewModel) {
         )
         vm.selected?.let {
             Text(
-                it.pkg,
+                "Dipilih: ${it.label} (${it.pkg})",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -283,5 +359,147 @@ private fun NetCard(vm: MainViewModel) {
             Text(if (vm.testing) "Menguji..." else "Mulai tes")
         }
         vm.netText?.let { Text(it) }
+    }
+}
+
+@Composable
+private fun LabeledSlider(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+    onDone: () -> Unit
+) {
+    Column {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = range,
+            onValueChangeFinished = onDone
+        )
+    }
+}
+
+@Composable
+private fun CrosshairCard(vm: MainViewModel) {
+    val ctx = LocalContext.current
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        vm.startCrosshair()
+    }
+    CardBox {
+        Text("Crosshair (titik bidik)", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Titik di tengah layar agar pusat bidikan mudah terlihat. Sentuhan tetap tembus ke game.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(110.dp)
+                .background(Color(0xFF2B2B2B)),
+            contentAlignment = Alignment.Center
+        ) {
+            AndroidView(
+                factory = { CrosshairView(it) },
+                update = { it.setConfig(vm.cross) },
+                modifier = Modifier
+                    .size(96.dp)
+                    .offset(y = vm.cross.offsetYdp.dp)
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            listOf("Titik", "Plus", "Cincin").forEachIndexed { i, label ->
+                if (vm.cross.style == i) {
+                    Button(
+                        onClick = { vm.setCross(vm.cross.copy(style = i)) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(label) }
+                } else {
+                    OutlinedButton(
+                        onClick = { vm.setCross(vm.cross.copy(style = i)) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text(label) }
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            CROSSHAIR_COLORS.forEach { c ->
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .background(Color(c), CircleShape)
+                        .border(if (vm.cross.color == c) 3.dp else 1.dp, Color.White, CircleShape)
+                        .clickable { vm.setCross(vm.cross.copy(color = c)) }
+                )
+            }
+        }
+
+        LabeledSlider(
+            "Ukuran: ${vm.cross.sizeDp.toInt()} dp",
+            vm.cross.sizeDp, 4f..40f,
+            { vm.setCross(vm.cross.copy(sizeDp = it), false) }
+        ) { vm.commitCross() }
+
+        LabeledSlider(
+            "Transparansi: ${(vm.cross.opacity * 100).toInt()}%",
+            vm.cross.opacity, 0.3f..1f,
+            { vm.setCross(vm.cross.copy(opacity = it), false) }
+        ) { vm.commitCross() }
+
+        LabeledSlider(
+            "Geser vertikal: ${vm.cross.offsetYdp.toInt()} dp",
+            vm.cross.offsetYdp, -40f..40f,
+            { vm.setCross(vm.cross.copy(offsetYdp = it), false) }
+        ) { vm.commitCross() }
+
+        if (!vm.overlayOk) {
+            Text(
+                "Izin 'Tampil di atas aplikasi lain' belum diberikan.",
+                color = MaterialTheme.colorScheme.error
+            )
+            Button(onClick = {
+                ctx.startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName))
+                )
+            }) { Text("Buka pengaturan izin") }
+            if (vm.shizuku == ShizukuState.READY) {
+                OutlinedButton(onClick = { vm.grantOverlayViaShizuku() }) { Text("Beri izin lewat Shizuku") }
+            }
+        } else {
+            Button(
+                onClick = {
+                    if (vm.crossOn) {
+                        vm.stopCrosshair()
+                    } else if (Build.VERSION.SDK_INT >= 33 &&
+                        ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        vm.startCrosshair()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (vm.crossOn) "Matikan crosshair" else "Nyalakan crosshair") }
+        }
+
+        OptionRow(
+            "Nyalakan saat BOOST",
+            "Muncul otomatis saat BOOST & MAIN, hilang saat Pulihkan setelan",
+            vm.crossAuto
+        ) { vm.toggleCrossAuto(it) }
+
+        vm.crossMsg?.let { Text(it) }
+
+        Text(
+            "Peringatan: sebagian game melarang overlay pihak ketiga, dan akunmu bisa terkena tindakan " +
+                "jika terdeteksi. Pakai dengan risiko sendiri, dan jangan dipakai di turnamen.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error
+        )
     }
 }

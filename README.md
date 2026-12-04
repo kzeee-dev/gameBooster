@@ -68,3 +68,16 @@ Perbaikan dan ketangguhan:
 PENTING saat memperbarui dari versi 1.0: karena kunci tanda tangan berubah, versi 1.0
 harus dihapus dulu. Tekan "Pulihkan setelan" SEBELUM menghapus, lalu beri izin Shizuku
 lagi di versi baru. Mulai versi 1.1, pembaruan berikutnya bisa dipasang menimpa.
+
+## Versi 1.2
+Kartu Game kini menampilkan game yang terdeteksi sebagai tombol, daftar game yang
+belum terpasang, kolom cari untuk semua aplikasi, dan kolom nama paket manual
+(untuk game yang tidak terdeteksi otomatis). Aplikasi hanya bisa membuka game yang
+benar-benar terpasang di HP.
+
+Crosshair (v1.2): overlay titik bidik di tengah layar untuk game tembak. Gaya titik,
+plus, atau cincin; ukuran, warna, transparansi, dan geser vertikal bisa diatur.
+Butuh izin "Tampil di atas aplikasi lain" (bisa diberikan lewat Shizuku). Overlay
+tidak bisa disentuh, jadi sentuhan tetap sampai ke game. Jendela overlay dibatasi
+opasitas 0.8 karena Android 12+ memblokir sentuhan yang menembus overlay lebih pekat.
+PERINGATAN: sebagian game melarang overlay pihak ketiga. Risiko ditanggung pengguna.
